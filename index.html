@@ -1,0 +1,414 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { Upload, Map as MapIcon, List, AlertCircle, CheckCircle2, Server, Search } from 'lucide-react';
+
+// --- Datos de Ejemplo Iniciales (basados en tu archivo de Excel) ---
+const INITIAL_DATA = [
+  { "Site": "BVI-ROADTOWN", "Date of Implementation": "2026-04-15", "Location": "VI", "Replace?": "1", "IP": "10.0.59.3/32", "Dev Name": "BVI-ROADTOWN-SW1", "OLD Model": "WS-C3650-48FS-S", "OLD SN": "FDO2002Q0Q7", "Type": "48 SA", "Geolocation": "18.422238578604173, -64.61794767776793", "New SN": "FVH29391S12", "New SKU": "C9200L-48P-4X-E", "TAG": 78906 },
+  { "Site": "BVI-ROADTOWN", "Date of Implementation": "2026-04-15", "Location": "VI", "Replace?": "1", "IP": "10.0.59.8/32", "Dev Name": "BVI-ROADTOWN-SW2", "OLD Model": "WS-C3650-24PS-S", "OLD SN": "FDO1952E17F", "Type": "24 SA", "Geolocation": "18.422238578604173, -64.61794767776793", "New SN": "FVH293623WH", "New SKU": "C9200L-24P-4X-E", "TAG": 78905 },
+  { "Site": "USVI-Waterfront", "Date of Implementation": "2026-04-15", "Location": "VI", "Replace?": "Y", "IP": "10.15.0.108/32", "Dev Name": "USVI-WATERFRONT-SERVERS-SW6", "OLD Model": "WS-C2960X-48FPD-L", "OLD SN": "FOC1817S65U", "Type": "48 SA", "Geolocation": "18.340134950223923, -64.93397846377262", "New SN": "FVH29403MQZ", "New SKU": "C9200L-48P-4X-E", "TAG": 78886 },
+  { "Site": "USVI-Waterfront", "Date of Implementation": "2026-04-15", "Location": "VI", "Replace?": "1", "IP": "10.15.1.27/32", "Dev Name": "USVI-WATERFRONT-HUMANRES-SW1", "OLD Model": "WS-C3650-24PS-S", "OLD SN": "FDO1952Q0LC", "Type": "24 SA", "Geolocation": "18.340134950223923, -64.93397846377262", "New SN": "FVH29322WT7", "New SKU": "C9200L-24P-4X-E", "TAG": 78890 }
+];
+
+// Iconos SVG para el mapa Leaflet
+const iconGreenSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512" fill="#10b981"><path d="M172.268 501.67C26.97 291.031 0 269.413 0 192 0 85.961 85.961 0 192 0s192 85.961 192 192c0 77.413-26.97 99.031-172.268 309.67-9.535 13.774-29.93 13.773-39.464 0zM192 272c44.183 0 80-35.817 80-80s-35.817-80-80-80-80 35.817-80 80 35.817 80 80 80z"/></svg>`;
+const iconBlackSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512" fill="#1f2937"><path d="M172.268 501.67C26.97 291.031 0 269.413 0 192 0 85.961 85.961 0 192 0s192 85.961 192 192c0 77.413-26.97 99.031-172.268 309.67-9.535 13.774-29.93 13.773-39.464 0zM192 272c44.183 0 80-35.817 80-80s-35.817-80-80-80-80 35.817-80 80 35.817 80 80 80z"/></svg>`;
+
+const iconGreenUrl = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(iconGreenSvg)}`;
+const iconBlackUrl = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(iconBlackSvg)}`;
+
+// --- Componente del Mapa ---
+const LeafletMap = ({ locations }) => {
+  const mapRef = useRef(null);
+  const mapInstanceRef = useRef(null);
+  const markersRef = useRef([]);
+
+  useEffect(() => {
+    if (!window.L || !mapRef.current) return;
+
+    if (!mapInstanceRef.current) {
+      // Centrar por defecto en Islas Vírgenes
+      mapInstanceRef.current = window.L.map(mapRef.current).setView([18.35, -64.93], 10);
+      
+      window.L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        subdomains: 'abcd',
+        maxZoom: 19
+      }).addTo(mapInstanceRef.current);
+    }
+
+    const map = mapInstanceRef.current;
+
+    markersRef.current.forEach(marker => map.removeLayer(marker));
+    markersRef.current = [];
+
+    const greenIcon = window.L.icon({
+      iconUrl: iconGreenUrl, iconSize: [32, 48], iconAnchor: [16, 48], popupAnchor: [0, -48]
+    });
+
+    const blackIcon = window.L.icon({
+      iconUrl: iconBlackUrl, iconSize: [32, 48], iconAnchor: [16, 48], popupAnchor: [0, -48]
+    });
+
+    const bounds = window.L.latLngBounds();
+    let hasValidPoints = false;
+
+    Object.values(locations).forEach(loc => {
+      if (!loc.lat || !loc.lon) return;
+
+      const isCompleted = loc.status === 'Y';
+      const markerIcon = isCompleted ? blackIcon : greenIcon;
+      
+      const marker = window.L.marker([loc.lat, loc.lon], { icon: markerIcon }).addTo(map);
+      
+      const popupContent = `
+        <div class="p-2 min-w-[280px]">
+          <h3 class="font-bold text-lg mb-2 text-gray-800 border-b pb-1">${loc.siteName || 'Sitio'}</h3>
+          <div class="mb-2">
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${isCompleted ? 'bg-gray-100 text-gray-800' : 'bg-green-100 text-green-800'}">
+              ${isCompleted ? 'Completado' : 'Pendiente de Cambio'}
+            </span>
+          </div>
+          <div class="max-h-60 overflow-y-auto pr-2">
+            <p class="text-sm font-semibold text-gray-600 mb-2">Switches en esta ubicación:</p>
+            <ul class="text-sm space-y-2">
+              ${loc.switches.map(sw => `
+                <li class="flex flex-col border-b border-gray-200 pb-2 last:border-0">
+                  <div class="flex justify-between items-start mb-1">
+                    <span class="font-mono text-xs font-bold text-slate-800" title="${sw['Dev Name']}">${sw['Dev Name']}</span>
+                    <span class="font-bold text-xs px-1.5 py-0.5 rounded ${String(sw['Replace?']).trim() === '1' ? 'bg-green-100 text-green-700' : 'bg-slate-200 text-slate-800'}">${String(sw['Replace?']).trim() === '1' ? '1' : 'Y'}</span>
+                  </div>
+                  <div class="text-[11px] text-gray-600 bg-slate-50 p-1.5 rounded border border-slate-100">
+                    <div class="flex justify-between mb-0.5"><span class="font-medium text-slate-500">Nuevo SKU:</span> <span>${sw['New SKU'] || 'N/A'}</span></div>
+                    <div class="flex justify-between mb-0.5"><span class="font-medium text-slate-500">Nuevo SN:</span> <span>${sw['New SN'] || 'N/A'}</span></div>
+                    <div class="flex justify-between"><span class="font-medium text-slate-500">TAG:</span> <span>${sw['TAG'] || 'N/A'}</span></div>
+                  </div>
+                </li>
+              `).join('')}
+            </ul>
+          </div>
+        </div>
+      `;
+      
+      marker.bindPopup(popupContent);
+      markersRef.current.push(marker);
+      bounds.extend([loc.lat, loc.lon]);
+      hasValidPoints = true;
+    });
+
+    if (hasValidPoints) {
+      map.fitBounds(bounds, { padding: [50, 50] });
+    }
+  }, [locations]);
+
+  return <div ref={mapRef} className="w-full h-full rounded-lg shadow-inner z-0" style={{ minHeight: '400px' }} />;
+};
+
+
+// --- Componente Principal ---
+export default function App() {
+  const [data, setData] = useState(INITIAL_DATA);
+  const [leafletLoaded, setLeafletLoaded] = useState(false);
+  const [xlsxLoaded, setXlsxLoaded] = useState(false);
+  const [activeTab, setActiveTab] = useState('map');
+  const [searchTerm, setSearchTerm] = useState('');
+
+  // Cargar Mapas y Excel dinámicamente
+  useEffect(() => {
+    const loadScripts = async () => {
+      // Cargar estilos de Leaflet
+      if (!document.getElementById('leaflet-css')) {
+        const link = document.createElement('link');
+        link.id = 'leaflet-css'; link.rel = 'stylesheet'; link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+        document.head.appendChild(link);
+      }
+      
+      // Cargar script de Leaflet
+      if (!window.L && !document.getElementById('leaflet-js')) {
+        const script = document.createElement('script');
+        script.id = 'leaflet-js'; script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+        script.onload = () => setLeafletLoaded(true);
+        document.head.appendChild(script);
+      } else {
+        setLeafletLoaded(true);
+      }
+
+      // Cargar script de SheetJS (Excel)
+      if (!window.XLSX && !document.getElementById('xlsx-js')) {
+        const scriptXlsx = document.createElement('script');
+        scriptXlsx.id = 'xlsx-js'; scriptXlsx.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+        scriptXlsx.onload = () => setXlsxLoaded(true);
+        document.head.appendChild(scriptXlsx);
+      } else {
+        setXlsxLoaded(true);
+      }
+    };
+    loadScripts();
+  }, []);
+
+  // --- LÓGICA NUEVA PARA LEER EXCEL (.XLSX) ---
+  const handleFileUpload = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      if (!window.XLSX) {
+        alert('La librería para procesar Excel aún se está cargando. Por favor, intenta de nuevo en un segundo.');
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        try {
+          // 1. Leer el archivo como ArrayBuffer
+          const arrayBuffer = evt.target.result;
+          
+          // 2. Procesar el archivo con SheetJS (XLSX) de manera global
+          const workbook = window.XLSX.read(arrayBuffer, { type: 'array' });
+          
+          // 3. Obtener la primera hoja (pestaña) del Excel
+          const firstSheetName = workbook.SheetNames[0];
+          const worksheet = workbook.Sheets[firstSheetName];
+          
+          // 4. Convertir la hoja de cálculo a un arreglo de objetos JSON
+          const jsonData = window.XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+
+          if (jsonData.length > 0) {
+            setData(jsonData);
+          } else {
+            alert('El archivo Excel parece estar vacío.');
+          }
+        } catch (error) {
+          console.error("Error leyendo el Excel: ", error);
+          alert('Hubo un error al procesar el archivo. Asegúrate de que sea un archivo Excel válido (.xlsx o .xls).');
+        }
+      };
+      
+      // Leer el archivo binario
+      reader.readAsArrayBuffer(file);
+    }
+  };
+
+  const locations = useMemo(() => {
+    const locs = {};
+    data.forEach(item => {
+      const geo = item['Geolocation'];
+      if (!geo) return;
+      
+      const cleanGeo = String(geo).replace(/["']/g, '').trim();
+      const [latStr, lonStr] = cleanGeo.split(',');
+      const lat = parseFloat(latStr);
+      const lon = parseFloat(lonStr);
+
+      if (isNaN(lat) || isNaN(lon)) return;
+
+      const key = `${lat},${lon}`;
+      const statusValue = String(item['Replace?']).trim();
+      
+      if (!locs[key]) {
+        locs[key] = {
+          lat, lon,
+          siteName: item['Site'] || 'Ubicación Desconocida',
+          switches: [],
+          status: 'Y' // Asume 'Y' por defecto, si encuentra un '1' lo sobreescribirá abajo
+        };
+      }
+      
+      locs[key].switches.push(item);
+      
+      // Si al menos un switch en esta ubicación tiene '1', todo el pin se marca como '1' (Verde)
+      if (statusValue === '1') {
+        locs[key].status = '1';
+      }
+    });
+    return locs;
+  }, [data]);
+
+  const stats = useMemo(() => {
+    let total = data.length;
+    let pending = 0;
+    let completed = 0;
+    
+    data.forEach(item => {
+      const val = String(item['Replace?']).trim().toUpperCase();
+      if (val === '1') pending++;
+      if (val === 'Y') completed++;
+    });
+
+    return { total, pending, completed };
+  }, [data]);
+
+  const filteredData = useMemo(() => {
+    if (!searchTerm) return data;
+    const lower = searchTerm.toLowerCase();
+    return data.filter(item => 
+      Object.values(item).some(val => 
+        String(val).toLowerCase().includes(lower)
+      )
+    );
+  }, [data, searchTerm]);
+
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-800 font-sans p-4 md:p-8">
+      <div className="max-w-7xl mx-auto space-y-6">
+        
+        <header className="flex flex-col md:flex-row md:items-center justify-between bg-white p-6 rounded-xl shadow-sm border border-slate-100">
+          <div>
+            <h1 className="text-2xl md:text-3xl font-bold text-slate-900 flex items-center gap-3">
+              <Server className="text-green-600" size={32} />
+              Cisco Switch Replacement
+            </h1>
+            <p className="text-slate-500 mt-1 font-medium">ECR - Islas Vírgenes (Soporta Excel .xlsx)</p>
+          </div>
+          
+          <div className="mt-4 md:mt-0">
+            <label className="flex items-center gap-2 px-4 py-2 bg-slate-800 text-white rounded-lg hover:bg-slate-700 cursor-pointer transition-colors shadow-sm">
+              <Upload size={18} />
+              <span className="font-medium">Cargar Archivo Excel</span>
+              {/* Actualizado para aceptar exclusivamente formatos de Excel */}
+              <input 
+                type="file" 
+                accept=".xlsx, .xls" 
+                className="hidden" 
+                onChange={handleFileUpload} 
+              />
+            </label>
+          </div>
+        </header>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100 flex items-center justify-between">
+            <div>
+              <p className="text-sm font-semibold text-slate-500 uppercase tracking-wider">Total Switches</p>
+              <p className="text-3xl font-bold text-slate-800 mt-1">{stats.total}</p>
+            </div>
+            <div className="p-3 bg-blue-50 text-blue-600 rounded-lg">
+              <Server size={24} />
+            </div>
+          </div>
+          
+          <div className="bg-white p-6 rounded-xl shadow-sm border border-green-100 flex items-center justify-between relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-2 h-full bg-green-500"></div>
+            <div>
+              <p className="text-sm font-semibold text-slate-500 uppercase tracking-wider">Pendientes (Verde - 1)</p>
+              <p className="text-3xl font-bold text-green-600 mt-1">{stats.pending}</p>
+            </div>
+            <div className="p-3 bg-green-50 text-green-600 rounded-lg">
+              <AlertCircle size={24} />
+            </div>
+          </div>
+          
+          <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex items-center justify-between relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-2 h-full bg-slate-800"></div>
+            <div>
+              <p className="text-sm font-semibold text-slate-500 uppercase tracking-wider">Completados (Negro - Y)</p>
+              <p className="text-3xl font-bold text-slate-800 mt-1">{stats.completed}</p>
+            </div>
+            <div className="p-3 bg-slate-100 text-slate-800 rounded-lg">
+              <CheckCircle2 size={24} />
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
+          <div className="flex border-b border-slate-100">
+            <button
+              onClick={() => setActiveTab('map')}
+              className={`flex-1 flex items-center justify-center gap-2 py-4 font-medium transition-colors ${activeTab === 'map' ? 'text-green-600 border-b-2 border-green-600 bg-green-50/30' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-50'}`}
+            >
+              <MapIcon size={18} /> Mapa de Ubicaciones
+            </button>
+            <button
+              onClick={() => setActiveTab('table')}
+              className={`flex-1 flex items-center justify-center gap-2 py-4 font-medium transition-colors ${activeTab === 'table' ? 'text-green-600 border-b-2 border-green-600 bg-green-50/30' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-50'}`}
+            >
+              <List size={18} /> Tabla de Inventario
+            </button>
+          </div>
+
+          <div className="p-4 md:p-6">
+            <div className={activeTab === 'map' ? 'block' : 'hidden'}>
+              <div className="h-[600px] w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-100 flex items-center justify-center relative z-0">
+                {!leafletLoaded ? (
+                  <div className="text-slate-500 flex flex-col items-center gap-2">
+                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-green-600"></div>
+                    Cargando Mapas...
+                  </div>
+                ) : (
+                  <LeafletMap locations={locations} />
+                )}
+              </div>
+              <div className="mt-4 flex gap-6 justify-center text-sm font-medium text-slate-600">
+                <div className="flex items-center gap-2">
+                  <span className="w-4 h-4 rounded-full bg-green-500 inline-block shadow-sm"></span>
+                  Ubicación con equipos pendientes (1)
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-4 h-4 rounded-full bg-slate-800 inline-block shadow-sm"></span>
+                  Ubicación completada (Y)
+                </div>
+              </div>
+            </div>
+
+            <div className={activeTab === 'table' ? 'block' : 'hidden'}>
+              <div className="mb-4 flex flex-col sm:flex-row justify-between items-center gap-4">
+                <div className="relative w-full sm:w-96">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+                  <input
+                    type="text"
+                    placeholder="Buscar por Site, IP, Modelo, SN..."
+                    className="w-full pl-10 pr-4 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500/20 focus:border-green-500 transition-all"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                  />
+                </div>
+                <div className="text-sm text-slate-500 font-medium">
+                  Mostrando {filteredData.length} registros
+                </div>
+              </div>
+
+              <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                <table className="w-full text-left text-sm whitespace-nowrap">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold uppercase text-xs">
+                    <tr>
+                      <th className="px-4 py-3">Site</th>
+                      <th className="px-4 py-3 text-center">Replace?</th>
+                      <th className="px-4 py-3">Dev Name</th>
+                      <th className="px-4 py-3">IP</th>
+                      <th className="px-4 py-3">Old Model</th>
+                      <th className="px-4 py-3">New SKU</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredData.map((row, index) => {
+                      const statusVal = String(row['Replace?']).trim().toUpperCase();
+                      return (
+                        <tr key={index} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="px-4 py-3 font-medium text-slate-800">{row['Site']}</td>
+                          <td className="px-4 py-3 text-center">
+                            <span className={`inline-flex items-center justify-center w-6 h-6 rounded-md font-bold text-xs ${statusVal === '1' ? 'bg-green-100 text-green-700' : statusVal === 'Y' ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                              {row['Replace?']}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-slate-600 font-mono text-xs">{row['Dev Name']}</td>
+                          <td className="px-4 py-3 text-slate-600">{row['IP']}</td>
+                          <td className="px-4 py-3 text-slate-500 text-xs">{row['OLD Model']}</td>
+                          <td className="px-4 py-3 text-slate-500 text-xs">{row['New SKU']}</td>
+                        </tr>
+                      );
+                    })}
+                    {filteredData.length === 0 && (
+                      <tr>
+                        <td colSpan="6" className="px-4 py-8 text-center text-slate-500">
+                          No se encontraron resultados para la búsqueda.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
